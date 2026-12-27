@@ -1,7 +1,7 @@
 {
   "name": "excalidraw-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Excalidraw desktop app: a Tauri 2 shell around the official @excalidraw/excalidraw editor.",
   "type": "module",
   "packageManager": "pnpm@12.15.0",

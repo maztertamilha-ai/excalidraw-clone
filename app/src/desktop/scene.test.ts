@@ -6,6 +6,7 @@ import {
   ensureExtension,
   exportBaseName,
   fileNameFromPath,
+  formatClockTime,
   formatWindowTitle,
   isExcalidrawPath,
   parseSceneText,
@@ -159,6 +160,14 @@ describe("window title", () => {
 
   it("falls back to Untitled for an empty name", () => {
     expect(formatWindowTitle("   ", false)).toBe("Untitled — Excalidraw");
+  });
+});
+
+describe("autosave clock time", () => {
+  it("formats local hours and minutes with two digits", () => {
+    expect(formatClockTime(new Date(2026, 0, 2, 9, 5))).toBe("09:05");
+    expect(formatClockTime(new Date(2026, 0, 2, 23, 59))).toBe("23:59");
+    expect(formatClockTime(new Date(2026, 0, 2, 0, 0))).toBe("00:00");
   });
 });
 

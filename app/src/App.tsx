@@ -20,6 +20,7 @@ import {
   ensureExtension,
   exportBaseName,
   fileNameFromPath,
+  formatClockTime,
   formatWindowTitle,
   isExcalidrawPath,
   parseSceneText,
@@ -38,12 +39,12 @@ import {
   type UnsavedChoice,
 } from "./overlays";
 
-const APP_VERSION = "0.1.0";
+const APP_VERSION = "0.1.2";
 const EXCALIDRAW_GITHUB_URL = "https://github.com/excalidraw/excalidraw";
 /** How long after the last Excalidraw change before the scene is fingerprinted. */
 const DIRTY_CHECK_DELAY_MS = 250;
-/** How long a dirty scene must stay unchanged before it is autosaved to disk. */
-const AUTOSAVE_DELAY_MS = 1200;
+/** How long a dirty scene must stay unchanged before it is autosaved. */
+const AUTOSAVE_DELAY_MS = 1500;
 /**
  * Mirrors Excalidraw's own zoom constants (ZOOM_STEP 0.1, MIN_ZOOM 0.1,
  * MAX_ZOOM 30) so View → Zoom In/Out move by the same amounts as the editor's
@@ -134,6 +135,11 @@ export default function App() {
   const [documentName, setDocumentName] = useState(UNTITLED_NAME);
   const documentNameRef = useRef(UNTITLED_NAME);
   const documentPathRef = useRef<string | null>(null);
+  /**
+   * Display-only name reported by Excalidraw's browser file handle, used when no
+   * native document path exists. Never used as a save target.
+   */
+  const fileHandleNameRef = useRef<string | null>(null);
 
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
@@ -163,7 +169,10 @@ export default function App() {
   const lastAutosavedFingerprintRef = useRef<string | null>(null);
   const dirtyTimerRef = useRef<number | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
-  const autosaveFlushingRef = useRef(false);
+  /** Single-flight autosave pass; resolves true when the document is clean. */
+  const autosavePromiseRef = useRef<Promise<boolean> | null>(null);
+  /** Assigned after `scheduleAutosaveTimer` is created; used from inside a pass. */
+  const scheduleAutosaveRef = useRef<() => void>(() => {});
   const autosaveEnabledRef = useRef(false);
   const savingRef = useRef(false);
   const exportingRef = useRef(false);
@@ -245,54 +254,180 @@ export default function App() {
   }, [syncDirty]);
 
   /**
-   * Persist the current dirty scene to the autosave file. Reads the live API each
-   * pass, so edits made while an IPC write is in flight are picked up by the next
-   * loop iteration instead of being overwritten by an older snapshot.
+   * True while a dialog/action or a save/export means autosave must wait.
+   * `allowClose` lets the close flow flush a pending file autosave even though
+   * `closeFlowRef` is already set.
    */
-  const flushAutosave = useCallback(async () => {
-    if (!bridge.isDesktop() || !autosaveEnabledRef.current || autosaveFlushingRef.current) return;
-    autosaveFlushingRef.current = true;
-    try {
-      while (dirtyRef.current) {
-        const api = apiRef.current;
-        if (!api) break;
-        const fingerprint = contentFingerprint(api);
-        if (fingerprint === null || fingerprint === lastAutosavedFingerprintRef.current) break;
-        const snapshot = snapshotScene(api);
-        if (snapshot === null) break;
-        await bridge.autosaveWrite(documentPathRef.current, snapshot);
-        autosaveFailureNotifiedRef.current = false;
-        lastAutosavedFingerprintRef.current = fingerprint;
-        const latest = apiRef.current;
-        if (!latest || contentFingerprint(latest) === fingerprint) break;
-      }
-      // If the document became clean while we were writing, drop the autosave.
-      if (!dirtyRef.current) {
-        lastAutosavedFingerprintRef.current = null;
-        await bridge.autosaveClear().catch((error) => console.warn("Could not clear autosave", error));
-      }
-    } catch (error) {
-      console.warn("Autosave failed", error);
-      if (!autosaveFailureNotifiedRef.current) {
-        autosaveFailureNotifiedRef.current = true;
-        showToast(
-          `Autosave failed: ${describeError(error)} Use File → Save to save your work — automatic recovery is not being updated.`,
-          "error",
-        );
-      }
-    } finally {
-      autosaveFlushingRef.current = false;
+  const isAutosaveBlocked = useCallback((allowClose: boolean): boolean => {
+    if (!bridge.isDesktop() || !autosaveEnabledRef.current || !startupReadyRef.current) {
+      return true;
     }
-  }, [showToast]);
+    if (actionRef.current || savingRef.current || exportingRef.current) return true;
+    if (!allowClose && closeFlowRef.current) return true;
+    if (unsavedResolverRef.current !== null) return true;
+    if (recoveryOpenRef.current || recentOpenRef.current || aboutOpenRef.current) return true;
+    return false;
+  }, []);
 
-  const scheduleAutosaveTimer = useCallback(() => {
+  /**
+   * Persist the current dirty scene automatically and return true when the
+   * document is clean at the end of the pass.
+   *
+   * - Documents with a native path are written atomically to that same file
+   *   without a `.bak`; on success the baseline is updated, the dirty marker is
+   *   cleared, the app-data recovery copy is removed, and `Autosaved HH:MM` is
+   *   shown. Edits made during the write keep the document dirty and schedule
+   *   another pass.
+   * - Untitled documents keep the existing app-data recovery autosave loop.
+   *
+   * Reads the live API each pass so an in-flight write can never make a newer
+   * edit look saved.
+   */
+  const flushAutosave = useCallback(
+    async (options?: { fromClose?: boolean }): Promise<boolean> => {
+      const allowClose = options?.fromClose === true;
+
+      while (true) {
+        if (isAutosaveBlocked(allowClose)) return false;
+
+        const running = autosavePromiseRef.current;
+        if (running) {
+          // A timer-triggered pass skips rather than stacking writes. The close
+          // flow waits for the pass in flight, then re-checks and flushes again.
+          if (!allowClose) return false;
+          try {
+            await running;
+          } catch {
+            return false;
+          }
+          continue;
+        }
+
+        const task = (async (): Promise<boolean> => {
+          const api = apiRef.current;
+          if (!api) return false;
+          const epoch = sceneEpochRef.current;
+          const path = documentPathRef.current;
+
+          try {
+            if (path !== null) {
+              const fingerprint = contentFingerprint(api);
+              if (fingerprint === null) return false;
+              if (fingerprint === baselineFingerprintRef.current) {
+                syncDirty(false);
+                return true;
+              }
+              const snapshot = snapshotScene(api);
+              if (snapshot === null) {
+                throw new Error("the scene could not be serialized");
+              }
+
+              await bridge.autosaveScene(path, snapshot);
+
+              // The document was replaced or moved while the write was in
+              // flight: never let this pass touch the new document's state.
+              if (epoch !== sceneEpochRef.current || documentPathRef.current !== path) {
+                return false;
+              }
+
+              try {
+                await bridge.autosaveClear();
+              } catch (error) {
+                console.warn("Could not clear autosave after file autosave", error);
+              }
+
+              // Clearing the recovery copy also yields; re-check before applying
+              // success side effects in case the document changed meanwhile.
+              if (epoch !== sceneEpochRef.current || documentPathRef.current !== path) {
+                return false;
+              }
+
+              autosaveFailureNotifiedRef.current = false;
+              baselineFingerprintRef.current = fingerprint;
+              lastAutosavedFingerprintRef.current = null;
+              cancelAutosaveTimer();
+
+              const latest = apiRef.current;
+              const latestFingerprint = latest ? contentFingerprint(latest) : null;
+              const changed = latestFingerprint === null || latestFingerprint !== fingerprint;
+              if (changed) {
+                syncDirty(true);
+                if (latest) scheduleAutosaveRef.current();
+              } else {
+                syncDirty(false);
+              }
+              showToast(`Autosaved ${formatClockTime(new Date())}`);
+              return !changed;
+            }
+
+            // Untitled document: app-data recovery autosave (existing behavior).
+            while (dirtyRef.current) {
+              const current = apiRef.current;
+              if (!current) break;
+              if (epoch !== sceneEpochRef.current || documentPathRef.current !== null) break;
+              const fingerprint = contentFingerprint(current);
+              if (fingerprint === null || fingerprint === lastAutosavedFingerprintRef.current) {
+                break;
+              }
+              const snapshot = snapshotScene(current);
+              if (snapshot === null) break;
+              await bridge.autosaveWrite(null, snapshot);
+              autosaveFailureNotifiedRef.current = false;
+              if (epoch !== sceneEpochRef.current || documentPathRef.current !== null) break;
+              lastAutosavedFingerprintRef.current = fingerprint;
+              const latest = apiRef.current;
+              if (!latest || contentFingerprint(latest) === fingerprint) break;
+            }
+            if (
+              epoch === sceneEpochRef.current &&
+              documentPathRef.current === null &&
+              !dirtyRef.current
+            ) {
+              lastAutosavedFingerprintRef.current = null;
+              await bridge
+                .autosaveClear()
+                .catch((error) => console.warn("Could not clear autosave", error));
+            }
+            return !dirtyRef.current;
+          } catch (error) {
+            console.warn("Autosave failed", error);
+            if (!autosaveFailureNotifiedRef.current) {
+              autosaveFailureNotifiedRef.current = true;
+              showToast(
+                `Autosave failed: ${describeError(error)} Use File → Save to save your work.`,
+                "error",
+              );
+            }
+            return false;
+          }
+        })();
+
+        autosavePromiseRef.current = task;
+        try {
+          return await task;
+        } finally {
+          if (autosavePromiseRef.current === task) autosavePromiseRef.current = null;
+        }
+      }
+    },
+    [isAutosaveBlocked, showToast, syncDirty],
+  );
+
+  const scheduleAutosaveTimer = useCallback((): void => {
     if (!bridge.isDesktop() || !autosaveEnabledRef.current) return;
     if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null;
+      // Postpone while a dialog/action is active; re-check after another delay.
+      if (isAutosaveBlocked(false)) {
+        scheduleAutosaveTimer();
+        return;
+      }
       void flushAutosave();
     }, AUTOSAVE_DELAY_MS);
-  }, [flushAutosave]);
+  }, [flushAutosave, isAutosaveBlocked]);
+
+  scheduleAutosaveRef.current = scheduleAutosaveTimer;
 
   /**
    * Stable Excalidraw onChange handler. The args are ignored on purpose: the
@@ -300,6 +435,25 @@ export default function App() {
    * pauses, which avoids serializing the scene on every mouse move.
    */
   const handleChange = useCallback(() => {
+    // Defensive title sync: if Excalidraw's own browser file handle reports a
+    // name for this document, mirror it in the title so it can never stay
+    // "Untitled" while Excalidraw knows a saved file name. A native document
+    // path always wins and is never overwritten by the handle; the handle name
+    // is display-only (saving still goes through the native commands).
+    if (documentPathRef.current === null) {
+      const handleName = apiRef.current?.getAppState().fileHandle?.name;
+      const nextHandleName =
+        typeof handleName === "string" && handleName.trim().length > 0 ? handleName : null;
+      if (nextHandleName !== fileHandleNameRef.current) {
+        fileHandleNameRef.current = nextHandleName;
+        const nextName = nextHandleName ?? UNTITLED_NAME;
+        if (nextName !== documentNameRef.current) {
+          documentNameRef.current = nextName;
+          setDocumentName(nextName);
+        }
+      }
+    }
+
     if (dirtyTimerRef.current !== null) window.clearTimeout(dirtyTimerRef.current);
     dirtyTimerRef.current = window.setTimeout(() => {
       dirtyTimerRef.current = null;
@@ -342,6 +496,9 @@ export default function App() {
 
   const setDocument = useCallback((path: string | null) => {
     documentPathRef.current = path;
+    // A native path (or an explicit New/Open transition) supersedes any
+    // file-handle-derived display name.
+    fileHandleNameRef.current = null;
     const name = path ? fileNameFromPath(path) : UNTITLED_NAME;
     documentNameRef.current = name;
     setDocumentName(name);
@@ -380,7 +537,13 @@ export default function App() {
     const update = {
       elements: scene.elements as unknown as SceneElements,
       files: scene.files as unknown as SceneFiles,
-      appState: { ...scene.appState, theme: themeRef.current } as unknown as SceneAppState,
+      appState: {
+        ...scene.appState,
+        theme: themeRef.current,
+        // Never carry an Excalidraw browser file handle across a scene change;
+        // the native document path is the single source of truth.
+        fileHandle: null,
+      } as unknown as SceneAppState,
       // Loaded scenes are the undo baseline: update the history snapshot but
       // never record an undo step for them.
       captureUpdate: CaptureUpdateAction.NEVER,
@@ -452,7 +615,15 @@ export default function App() {
     const api = apiRef.current;
     if (!api || !bridge.isDesktop() || savingRef.current) return false;
     savingRef.current = true;
+    // Manual Save / Save As supersedes any pending automatic write.
+    cancelAutosaveTimer();
+    let outcome: "saved" | "cancelled" | "failed" = "failed";
     try {
+      // Let an autosave already in flight finish first, so it can never
+      // overwrite this manual save with an older snapshot afterwards.
+      const inFlightAutosave = autosavePromiseRef.current;
+      if (inFlightAutosave) await inFlightAutosave;
+
       const snapshot = snapshotScene(api);
       const fingerprintAtSave = contentFingerprint(api);
       if (snapshot === null || fingerprintAtSave === null) {
@@ -466,7 +637,10 @@ export default function App() {
         // Save As on an existing file pre-fills the dialog with its current path.
         const defaultPath = (saveAs ? documentPathRef.current : null) ?? fallback;
         const picked = await bridge.pickSceneSavePath(defaultPath);
-        if (picked === null) return false;
+        if (picked === null) {
+          outcome = "cancelled";
+          return false;
+        }
         chosenPath = picked;
       }
       const targetPath: string = chosenPath;
@@ -496,12 +670,16 @@ export default function App() {
         .recentAdd(targetPath)
         .catch((error) => console.warn("Could not update recent files", error));
       showToast(`Saved ${fileNameFromPath(targetPath)}`);
+      outcome = "saved";
       return true;
     } catch (error) {
       showToast(`Couldn’t save: ${describeError(error)}`, "error");
       return false;
     } finally {
       savingRef.current = false;
+      // A cancelled Save As dialog must not strand a dirty document without
+      // its automatic save; failures stay dirty without retry-looping.
+      if (outcome === "cancelled" && hasUnsavedChanges()) scheduleAutosaveTimer();
       void drainQueuedOpen();
     }
   };
@@ -807,6 +985,19 @@ export default function App() {
         forceCloseRef.current = true;
         await bridge.closeWindow();
         return;
+      }
+
+      // File-backed documents: give a pending autosave a chance to land first.
+      // If it succeeds and nothing changed during the write, there is nothing
+      // left to ask about and the window can close without a prompt.
+      if (documentPathRef.current !== null) {
+        const flushed = await flushAutosave({ fromClose: true });
+        if (flushed && !hasUnsavedChanges()) {
+          await clearAutosaveFile();
+          forceCloseRef.current = true;
+          await bridge.closeWindow();
+          return;
+        }
       }
 
       const choice = await askUnsaved();

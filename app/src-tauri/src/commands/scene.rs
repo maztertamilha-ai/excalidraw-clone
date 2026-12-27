@@ -5,7 +5,8 @@
 //! * Only valid JSON objects with `"type": "excalidraw"` and an `elements` list
 //!   are accepted, both on read and on write, so a bad payload can never replace
 //!   a good file.
-//! * Saves are atomic and keep the previous version as `<file>.bak`.
+//! * Saves are atomic. Manual writes keep the previous version as `<file>.bak`;
+//!   the autosave command never creates or modifies that backup.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -150,7 +151,14 @@ fn backup_existing(path: &Path) -> Result<Option<PathBuf>, String> {
     Ok(Some(backup))
 }
 
-pub(crate) fn write_scene_file(path: &Path, content: &str) -> Result<WriteResult, String> {
+/// Validate and atomically replace a scene file. `keep_backup` controls whether
+/// the previous file is copied to `<file>.bak` before the write (manual Save)
+/// or left untouched (autosave).
+fn write_scene_contents(
+    path: &Path,
+    content: &str,
+    keep_backup: bool,
+) -> Result<Option<PathBuf>, String> {
     // Validate before touching the filesystem so a rejected payload leaves the
     // existing scene and its backup untouched.
     validate_scene_bytes(content.as_bytes())?;
@@ -158,13 +166,48 @@ pub(crate) fn write_scene_file(path: &Path, content: &str) -> Result<WriteResult
         return Err(format!("Invalid file path: {}", path.display()));
     }
 
-    let backup = backup_existing(path)?;
+    let backup = if keep_backup {
+        backup_existing(path)?
+    } else {
+        None
+    };
     atomic_write(path, content.as_bytes())?;
+    Ok(backup)
+}
 
+pub(crate) fn write_scene_file(path: &Path, content: &str) -> Result<WriteResult, String> {
+    let backup = write_scene_contents(path, content, true)?;
     Ok(WriteResult {
         path: path.to_string_lossy().into_owned(),
         bytes: content.len(),
         backup: backup.map(|backup| backup.to_string_lossy().into_owned()),
+    })
+}
+
+/// Autosave variant of [`write_scene_file`]: identical validation, size cap and
+/// atomic replacement, but never creates or modifies the `<file>.bak` backup.
+/// Unlike a manual save it also refuses to recreate a folder that disappeared,
+/// so a deleted/unmounted directory fails instead of being silently resurrected.
+pub(crate) fn autosave_scene_file(path: &Path, content: &str) -> Result<WriteResult, String> {
+    if path.file_name().is_none() {
+        return Err(format!("Invalid file path: {}", path.display()));
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        return Err(format!(
+            "Could not save: the folder {} no longer exists.",
+            parent.display()
+        ));
+    }
+
+    write_scene_contents(path, content, false)?;
+    Ok(WriteResult {
+        path: path.to_string_lossy().into_owned(),
+        bytes: content.len(),
+        backup: None,
     })
 }
 
@@ -182,6 +225,14 @@ pub fn write_scene(path: String, content: String) -> Result<WriteResult, String>
         return Err("No file path was provided.".to_string());
     }
     write_scene_file(Path::new(&path), &content)
+}
+
+#[tauri::command]
+pub fn autosave_scene(path: String, content: String) -> Result<WriteResult, String> {
+    if path.trim().is_empty() {
+        return Err("No file path was provided.".to_string());
+    }
+    autosave_scene_file(Path::new(&path), &content)
 }
 
 // ---------------------------------------------------------------------------
@@ -374,6 +425,81 @@ mod tests {
         let error = write_scene_file(&target, r#"{"type":"other","elements":[]}"#).unwrap_err();
         assert!(error.contains("Not an Excalidraw scene"));
         assert_eq!(fs::read_to_string(&target).unwrap(), VALID_SCENE_WITH_TEXT);
+    }
+
+    #[test]
+    fn autosave_writes_a_scene_without_creating_a_backup() {
+        let dir = TempDir::new("autosave-scene-new");
+        let target = dir.path().join("diagram.excalidraw");
+
+        let result = autosave_scene_file(&target, VALID_SCENE).expect("autosave scene");
+        assert_eq!(result.bytes, VALID_SCENE.len());
+        assert_eq!(result.backup, None);
+        assert_eq!(fs::read_to_string(&target).unwrap(), VALID_SCENE);
+        assert!(!backup_path(&target).exists());
+    }
+
+    #[test]
+    fn autosave_overwrites_without_creating_or_touching_bak() {
+        let dir = TempDir::new("autosave-scene-bak");
+        let target = dir.path().join("diagram.excalidraw");
+
+        // Overwriting a file that has no `.bak` must not create one.
+        autosave_scene_file(&target, VALID_SCENE).expect("first autosave");
+        autosave_scene_file(&target, VALID_SCENE_WITH_TEXT).expect("second autosave");
+        assert_eq!(fs::read_to_string(&target).unwrap(), VALID_SCENE_WITH_TEXT);
+        assert!(!backup_path(&target).exists());
+
+        // A `.bak` created by an earlier manual save stays byte-for-byte intact.
+        write_scene_file(&target, VALID_SCENE).expect("manual save");
+        let backup = backup_path(&target);
+        let backup_before = fs::read(&backup).unwrap();
+        assert_eq!(fs::read_to_string(&backup).unwrap(), VALID_SCENE_WITH_TEXT);
+
+        let third = r#"{"type":"excalidraw","elements":[{"id":"c","type":"ellipse"}]}"#;
+        let result = autosave_scene_file(&target, third).expect("autosave over backup");
+        assert_eq!(result.backup, None);
+        assert_eq!(fs::read_to_string(&target).unwrap(), third);
+        assert_eq!(fs::read(&backup).unwrap(), backup_before);
+    }
+
+    #[test]
+    fn autosave_rejects_invalid_scenes_without_touching_the_file_or_backup() {
+        let dir = TempDir::new("autosave-scene-reject");
+        let target = dir.path().join("diagram.excalidraw");
+        write_scene_file(&target, VALID_SCENE).expect("first write");
+        write_scene_file(&target, VALID_SCENE_WITH_TEXT).expect("manual save");
+        let backup = backup_path(&target);
+        let backup_before = fs::read(&backup).unwrap();
+
+        for (bad, expected) in [
+            ("{ broken", "Invalid JSON"),
+            (r#"{"type":"other","elements":[]}"#, "Not an Excalidraw scene"),
+            (
+                r#"{"type":"excalidraw","elements":[{"id":"","type":"rectangle"}]}"#,
+                "Not an Excalidraw scene",
+            ),
+        ] {
+            let error = autosave_scene_file(&target, bad).unwrap_err();
+            assert!(error.contains(expected), "unexpected error: {error}");
+        }
+        assert_eq!(fs::read_to_string(&target).unwrap(), VALID_SCENE_WITH_TEXT);
+        assert_eq!(fs::read(&backup).unwrap(), backup_before);
+
+        assert!(autosave_scene("   ".to_string(), VALID_SCENE.to_string())
+            .unwrap_err()
+            .contains("No file path"));
+    }
+
+    #[test]
+    fn autosave_refuses_a_missing_folder_without_creating_it() {
+        let dir = TempDir::new("autosave-scene-missing-dir");
+        let missing = dir.path().join("removed");
+        let target = missing.join("diagram.excalidraw");
+
+        let error = autosave_scene_file(&target, VALID_SCENE).unwrap_err();
+        assert!(error.contains("no longer exists"), "unexpected error: {error}");
+        assert!(!missing.exists(), "autosave must not recreate the folder");
     }
 
     #[test]

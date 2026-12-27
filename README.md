@@ -7,30 +7,32 @@ verification.
 
 ## Status (2026-12-27)
 
-- Source: complete first-pass scaffold in `app/` (36 files).
-- Tests: 21 Vitest tests, 40 Rust unit tests, and 17/17 live UI checks pass.
-- Linux release: AppImage + `.deb` built and the AppImage smoke-tested.
-- Manual checks: Excalidraw UI renders; rectangle drawing and properties panel
-  work; native File menu, unsaved-changes dialog, open-file via single-instance
-  argument, undo-after-open, View → Zoom, and Save As checked in a real window.
+- Source: complete v0.1.2 source in `app/`.
+- Tests: 22 Vitest tests, 44 Rust unit tests, and 19/19 live UI checks pass.
+- Autosave: saved documents are rewritten atomically ~1.5 s after an edit, the
+  dirty dot clears, and the previous manual-save `.bak` is left untouched.
+  Untitled documents keep the AppData recovery autosave + recovery prompt.
+- Save flow: Ctrl+S / Ctrl+Shift+S use native dialogs; the window title updates
+  to the chosen filename; a second Ctrl+S saves in place.
+- Linux release: AppImage + `.deb` built and smoke-tested.
 - Windows installers: built by GitHub Actions (MSI, NSIS setup, portable zip)
-  and published in [Releases v0.1.0](https://github.com/maztertamilha-ai/excalidraw-clone/releases/tag/v0.1.0).
+  and published in [Releases v0.1.2](https://github.com/maztertamilha-ai/excalidraw-clone/releases/tag/v0.1.2).
   Installation steps: [`WINDOWS_INSTALL.md`](WINDOWS_INSTALL.md).
 - Project memory: [`memory/`](memory/) — local only, excluded from Git.
 
 ## Downloads
 
-All installers are attached to [Releases v0.1.0](https://github.com/maztertamilha-ai/excalidraw-clone/releases/tag/v0.1.0)
+All installers are attached to [Releases v0.1.2](https://github.com/maztertamilha-ai/excalidraw-clone/releases/tag/v0.1.2)
 (Windows MSI/NSIS/portable zip, Linux AppImage/.deb).
 
 ## Run the Linux build
 
 ```bash
-chmod +x dist/linux/Excalidraw_0.1.0_amd64.AppImage
-./dist/linux/Excalidraw_0.1.0_amd64.AppImage
+chmod +x dist/linux/Excalidraw_0.1.2_amd64.AppImage
+./dist/linux/Excalidraw_0.1.2_amd64.AppImage
 
 # or
-sudo apt install ./dist/linux/Excalidraw_0.1.0_amd64.deb
+sudo apt install ./dist/linux/Excalidraw_0.1.2_amd64.deb
 ```
 
 ## Build from source

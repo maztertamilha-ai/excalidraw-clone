@@ -17,6 +17,7 @@ target/
 tests/fixtures/roundtrip.excalidraw
 tests/e2e/artifacts/
 tests/verifier/live-ui*/
+tests/verifier/qa-*/
 tests/verifier/live-saveas.*
 *.log
 .DS_Store

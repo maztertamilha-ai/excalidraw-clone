@@ -78,7 +78,7 @@ embeds these icons, so the build fails until they exist. `icon.svg` is the sourc
 | Overlays (Save / Don't Save / Cancel, recovery, recent, about, toast) | `src/overlays.tsx` |
 | Native menu (File/View/Help); no Edit menu, so Excalidraw keeps Ctrl+Z/Ctrl+Y natively; View commands call the Excalidraw API | `src-tauri/src/menu.rs`, `src/App.tsx` |
 | Single instance + startup `.excalidraw` argument + `open-file` event + window title command | `src-tauri/src/lib.rs` |
-| Scene read/write (atomic + `.bak`, 50 MB / JSON validation) and autosave read/write/clear | `src-tauri/src/commands/scene.rs` |
+| Scene read/write (atomic + `.bak` on manual save), `autosave_scene` (atomic, no `.bak`, same validation/50 MB cap) and app-data autosave read/write/clear | `src-tauri/src/commands/scene.rs` |
 | Recent files (`recent.json` in app config dir, cap 10, dedupe, skip missing) | `src-tauri/src/commands/recent.rs` |
 | PNG/SVG base64 export writer (200 MB decoded cap, atomic) | `src-tauri/src/commands/export.rs` |
 | Shared atomic write helper, timestamps, Rust test temp dirs | `src-tauri/src/commands/mod.rs` |
@@ -107,13 +107,39 @@ embeds these icons, so the build fails until they exist. `icon.svg` is the sourc
   invalid JSON, JSON that is not an Excalidraw scene, and elements that are not objects with
   non-empty string `id` and `type` (unknown element type names are allowed). Oversized files
   are rejected from metadata before they are read; every payload is validated before writing.
-- **Autosave** debounces 1.2 s after content changes and writes
-  `<app data dir>/autosave.json` with the scene, its document path, and a timestamp. It is
-  cleared after a successful save, a clean load, or when the user discards. If it exists at
-  startup, a recovery prompt offers **Restore changes** (scene becomes dirty and keeps the
-  original document path) or **Discard**. A file passed on the command line afterwards still
-  opens, with the usual unsaved-changes prompt. A failing autosave (for example a scene above
-  the 50 MB limit) shows one error toast per failure streak until an autosave succeeds again.
+  The autosave command `autosave_scene` shares that validation, size cap and atomic write
+  but never creates or modifies the `.bak` backup.
+- **Single scene save path (native):** Excalidraw's built-in JSON scene load/save actions are
+  disabled via `UIOptions` passed by `ExcalidrawHost` (`loadScene: false`,
+  `saveToActiveFile: false`, the export dialog's JSON "Save to disk" card off, and the
+  library's `saveFileToDisk` Ctrl+Shift+S action masked), so native **File → Open / Save /
+  Save As** (Rust `read_scene` / `write_scene`, atomic + `.bak`) are the only scene-file
+  paths. Plain **Ctrl+S** on a new document therefore opens the native Save dialog; saving as
+  `<name>.excalidraw` sets the title to `<name>.excalidraw — Excalidraw` and clears the `●`
+  dirty marker. Excalidraw's PNG/SVG export dialog and the native Export as PNG/SVG items
+  remain available. As a defensive measure the title also mirrors a non-empty
+  `appState.fileHandle.name` **only while no native document path is set** (display-only,
+  never a save target); native open/save always wins and each scene change clears the handle.
+- **Autosave** debounces about 1.5 s after content changes. A document with a native file path
+  is written atomically to that same `.excalidraw` file through `autosave_scene` (validated,
+  50 MB cap, **no `.bak`**; manual Save/Save As keep their `.bak` behavior). On success the
+  title loses the `●` dirty marker, the saved fingerprint becomes the new baseline,
+  `<app data dir>/autosave.json` is cleared, and a subtle `Autosaved HH:MM` toast appears.
+  Edits made while an autosave write is in flight leave the document dirty and schedule
+  another autosave. New/Open/Save As cancel a pending autosave timer; Save As changes the
+  autosave target to the new path. Untitled documents keep the existing app-data recovery
+  autosave: `<app data dir>/autosave.json` stores the scene, its document path (null for
+  untitled), and a timestamp; at startup the recovery prompt offers **Restore changes**
+  (scene becomes dirty and keeps the original document path) or **Discard**. A file passed
+  on the command line afterwards still opens, with the usual unsaved-changes prompt.
+  Automatic saving is postponed while New/Open/Save/Save As/Export, the unsaved-changes
+  prompt, the recovery prompt, Recent/About dialogs, or the close flow are active, and
+  unchanged content is never written. A failing autosave (for example a read-only or removed
+  folder, an unwritable path, or a scene above the 50 MB limit) leaves the document dirty and
+  shows one error toast per failure streak until an autosave succeeds; manual Save still
+  works. For a file-backed document, the close flow first tries to flush a pending autosave;
+  if it succeeds and the content is unchanged, the window closes without the unsaved-changes
+  prompt.
 - **Theme** follows `prefers-color-scheme` live via `matchMedia`; new blank scenes use
   `#ffffff` / `#121212` as their background.
 - **Exports** use Excalidraw's `exportToBlob` (PNG) and `exportToSvg` (SVG) with

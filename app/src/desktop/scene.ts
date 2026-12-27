@@ -129,6 +129,13 @@ export function formatWindowTitle(fileName: string, dirty: boolean, appName: str
   return `${dirty ? "● " : ""}${safeName} — ${appName}`;
 }
 
+/** Local 24-hour clock time for the subtle autosave toast, e.g. `09:05`. */
+export function formatClockTime(date: Date): string {
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
 /** Extract the final path segment from either Windows or POSIX paths. */
 export function fileNameFromPath(path: string): string {
   const normalized = path.replace(/[\\/]+$/, "");

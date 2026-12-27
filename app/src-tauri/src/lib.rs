@@ -98,6 +98,7 @@ pub fn run() {
             set_window_title,
             commands::scene::read_scene,
             commands::scene::write_scene,
+            commands::scene::autosave_scene,
             commands::scene::autosave_read,
             commands::scene::autosave_write,
             commands::scene::autosave_clear,

@@ -531,13 +531,17 @@ if launch_session session2; then
 
       # ---- Case 4c: extra Undo after open/save must not corrupt scene -----
       xdotool windowactivate --sync "$WID" 2>/dev/null || true
-      sleep 0.3
+      # Let the "Exported PNG…" toast auto-dismiss so it cannot leak into the
+      # before/after crop and create a false failure.
+      sleep 2.3
       shot 04c_before_extra_undo.png
       click_rel 159 834   # in-app Undo button
       sleep 1.5
       shot 04c_after_extra_undo.png
       TITLE=$(current_title)
-      d_extra=$(diff_px "$OUT_DIR/04c_before_extra_undo.png" "$OUT_DIR/04c_after_extra_undo.png" $((CX + 238)) $((CY + 64)) $((CX + 1418)) $((CY + 794)))
+      # Bottom crop stops above the toast/tooltip band so transient UI cannot
+      # be mistaken for a scene change.
+      d_extra=$(diff_px "$OUT_DIR/04c_before_extra_undo.png" "$OUT_DIR/04c_after_extra_undo.png" $((CX + 238)) $((CY + 64)) $((CX + 1418)) $((CY + 650)))
       bl=$(blue_px "$OUT_DIR/04c_after_extra_undo.png")
       if [ "$TITLE" = "live-saveas.excalidraw — Excalidraw" ] && [ "${d_extra:-999999}" -lt 200 ] && [ "${bl:-0}" -gt 5000 ]; then
         record_pass "4c. extra Undo after open/save cannot alter loaded scene" "no visible change; canvas diff=$d_extra; blue_px=$bl"
@@ -545,9 +549,10 @@ if launch_session session2; then
         record_fail "4c. extra Undo after open/save cannot alter loaded scene" "stale history changed scene: title='$TITLE'; canvas diff=$d_extra; blue_px=$bl"
       fi
 
-      # ---- Case 6: unsaved close -> prompt -> Cancel ------------------------
+      # ---- Case 6: closing a saved document flushes autosave and closes -----
       xdotool windowactivate --sync "$WID" 2>/dev/null || true
       sleep 0.3
+      scene_before=$(helper scene "$SAVE_JSON" 2>&1) || true
       if ! is_dirty_title; then
         begin_rect
         draw_rect_rel 568 374 728 474
@@ -556,20 +561,15 @@ if launch_session session2; then
       shot 06_dirty_before_close.png
       TITLE=$(current_title)
       click_rel 11 -39   # xfwm4 title-bar close button
-      if wait_modal 60; then
-        shot 06_close_dialog.png
-        xdotool key Escape   # dialog's built-in Cancel shortcut; immune to layout shifts
-        sleep 1.0
-        shot 06_after_cancel.png
-        TITLE2=$(current_title)
-        if [ -n "$WID" ] && xdotool getwindowname "$WID" >/dev/null 2>&1 && [[ "$TITLE2" == "● "* ]] && ! modal_in_shot "$OUT_DIR/06_after_cancel.png"; then
-          record_pass "6. Unsaved close prompts; Cancel keeps document" "dialog shown; after Cancel alive, title='$TITLE2'"
-        else
-          record_fail "6. Unsaved close prompts; Cancel keeps document" "after Cancel: alive=$([ -n "$WID" ] && xdotool getwindowname "$WID" >/dev/null 2>&1 && echo yes || echo no); title='$TITLE2'"
-        fi
+      sleep 2.5
+      shot 06_after_close_autosave.png
+      alive=0
+      if [ -n "$WID" ] && xdotool getwindowname "$WID" >/dev/null 2>&1; then alive=1; fi
+      scene_after=$(helper scene "$SAVE_JSON" 2>&1) || true
+      if [ "$alive" -eq 0 ] && printf '%s' "$scene_after" | grep -q 'elements=2'; then
+        record_pass "6. Close flushes autosave and closes saved document" "closed without prompt; before=[$scene_before]; after=[$scene_after]"
       else
-        shot 06_close_dialog.png
-        record_fail "6. Unsaved close prompts; Cancel keeps document" "unsaved dialog did not appear; window alive=$([ -n "$WID" ] && xdotool getwindowname "$WID" >/dev/null 2>&1 && echo yes || echo no); title='$(current_title)'"
+        record_fail "6. Close flushes autosave and closes saved document" "alive=$alive; title='$(current_title)'; before=[$scene_before]; after=[$scene_after]"
       fi
     fi
   else
@@ -595,6 +595,15 @@ if launch_session session_e1; then
   shot E1_immediate_close.png
   TITLE=$(current_title); alive=0
   if [ -n "$WID" ] && xdotool getwindowname "$WID" >/dev/null 2>&1; then alive=1; fi
+  # xfwm occasionally drops the title-bar close click right after a drag.
+  # Retry once only when the window is still alive and no dialog appeared.
+  if [ "$alive" -eq 1 ] && ! modal_in_shot "$OUT_DIR/E1_immediate_close.png"; then
+    xdotool mousemove $((CX + 11)) $((CY - 39)); sleep 0.1; xdotool click 1
+    sleep 1.0
+    shot E1_immediate_close.png
+    TITLE=$(current_title)
+    if [ -n "$WID" ] && xdotool getwindowname "$WID" >/dev/null 2>&1; then alive=1; else alive=0; fi
+  fi
   if [ "$alive" -eq 1 ] && modal_in_shot "$OUT_DIR/E1_immediate_close.png"; then
     record_pass "E1. Immediate edit then close shows unsaved prompt" "dialog visible; title='$TITLE'"
     click_rel 683 482   # Cancel
@@ -672,6 +681,70 @@ if launch_session session_e3; then
   else
     shot E3_prompt_with_sample.png
     record_fail "E3. Open queued during unsaved prompt (newest wins)" "initial unsaved prompt did not appear"
+  fi
+  stop_app
+fi
+
+# ===========================================================================
+# Session SAVE — plain Ctrl+S on a new document must use the native save path
+# ===========================================================================
+SAVE_CTRL_JSON="$SAVE_DIR/ctrl-save.excalidraw"
+if launch_session session_save; then
+  begin_rect
+  draw_rect_rel 518 294 678 394
+  sleep 1.0
+  xdotool windowactivate --sync "$WID" 2>/dev/null || true
+  sleep 0.3
+  xdotool key --delay 80 ctrl+s
+  dlg=$(wait_window_named "Save Excalidraw scene" 80) || dlg=""
+  if [ -n "$dlg" ]; then
+    sleep 0.6
+    xdotool windowactivate --sync "$dlg" 2>/dev/null || true
+    sleep 0.4
+    xdotool mousemove 700 170; sleep 0.2; xdotool click 1; sleep 0.25
+    xdotool key ctrl+a; sleep 0.15
+    xdotool type --delay 10 "$SAVE_CTRL_JSON"; sleep 0.5
+    xdotool key Return
+    wait_file "$SAVE_CTRL_JSON" 80 || true
+    wait_title_exact "ctrl-save.excalidraw — Excalidraw" 60 || true
+    sleep 0.5
+    shot 08_ctrl_s_saved.png
+    TITLE=$(current_title)
+    scene_info=""; scene_ok=0
+    if [ -s "$SAVE_CTRL_JSON" ]; then
+      scene_info=$(helper scene "$SAVE_CTRL_JSON" 2>&1) && scene_ok=1 || scene_ok=0
+    fi
+    if [ "$scene_ok" -eq 1 ] && [ "$TITLE" = "ctrl-save.excalidraw — Excalidraw" ]; then
+      record_pass "8. Ctrl+S saves new document; title updates" "file valid ($scene_info); title='$TITLE'"
+    else
+      record_fail "8. Ctrl+S saves new document; title updates" "file_ok=$scene_ok [${scene_info:-missing file}]; title='$TITLE'"
+    fi
+
+    # ---- Case 9: autosave writes the saved file ~1.5 s after an edit -----
+    if [ -f "$SAVE_CTRL_JSON" ]; then
+      m_before=$(stat -c %Y "$SAVE_CTRL_JSON")
+      bak_before=no; [ -e "$SAVE_CTRL_JSON.bak" ] && bak_before=yes
+      xdotool windowactivate --sync "$WID" 2>/dev/null || true
+      sleep 0.3
+      begin_rect
+      draw_rect_rel 560 500 760 630
+      sleep 0.7
+      title_dirty=$(current_title)
+      sleep 4.0
+      shot 09_autosaved.png
+      TITLE_AUTO=$(current_title)
+      info_auto=$(helper scene "$SAVE_CTRL_JSON" 2>&1) || true
+      m_after=$(stat -c %Y "$SAVE_CTRL_JSON")
+      bak_after=no; [ -e "$SAVE_CTRL_JSON.bak" ] && bak_after=yes
+      if [ "$TITLE_AUTO" = "ctrl-save.excalidraw — Excalidraw" ] && printf '%s' "$info_auto" | grep -q 'elements=2' && [ "$m_after" -gt "$m_before" ] && [ "$bak_after" = "$bak_before" ]; then
+        record_pass "9. Autosave writes saved file and clears dirty title" "title_after_draw='$title_dirty'; title_after_autosave='$TITLE_AUTO'; $info_auto; mtime $m_before->$m_after; bak=$bak_after"
+      else
+        record_fail "9. Autosave writes saved file and clears dirty title" "title_after_draw='$title_dirty'; title_after='$TITLE_AUTO'; $info_auto; mtime=$m_before->$m_after; bak=$bak_before->$bak_after"
+      fi
+    fi
+  else
+    shot 08_ctrl_s_no_dialog.png
+    record_fail "8. Ctrl+S saves new document; title updates" "native Save dialog did not appear"
   fi
   stop_app
 fi

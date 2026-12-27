@@ -69,6 +69,11 @@ export function writeScene(path: string, content: string): Promise<WriteResult> 
   return invoke<WriteResult>("write_scene", { path, content });
 }
 
+/** Autosave to the document's own file: atomic, validated, never touches `.bak`. */
+export function autosaveScene(path: string, content: string): Promise<WriteResult> {
+  return invoke<WriteResult>("autosave_scene", { path, content });
+}
+
 export function writeExport(path: string, dataBase64: string): Promise<ExportResult> {
   return invoke<ExportResult>("write_export", { path, dataBase64 });
 }
