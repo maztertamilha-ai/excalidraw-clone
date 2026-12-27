@@ -13,9 +13,8 @@ verification.
 - Manual checks: Excalidraw UI renders; rectangle drawing and properties panel
   work; native File menu, unsaved-changes dialog, open-file via single-instance
   argument, undo-after-open, View → Zoom, and Save As checked in a real window.
-- Windows installers: built by GitHub Actions (MSI, NSIS setup, portable zip),
-  committed in [`windows/`](windows/), and published in
-  [Releases v0.1.0](https://github.com/maztertamilha-ai/excalidraw-clone/releases/tag/v0.1.0).
+- Windows installers: built by GitHub Actions (MSI, NSIS setup, portable zip)
+  and published in [Releases v0.1.0](https://github.com/maztertamilha-ai/excalidraw-clone/releases/tag/v0.1.0).
   Installation steps: [`WINDOWS_INSTALL.md`](WINDOWS_INSTALL.md).
 - Project memory: [`memory/`](memory/) — local only, excluded from Git.
 
@@ -23,12 +22,6 @@ verification.
 
 All installers are attached to [Releases v0.1.0](https://github.com/maztertamilha-ai/excalidraw-clone/releases/tag/v0.1.0)
 (Windows MSI/NSIS/portable zip, Linux AppImage/.deb).
-
-Windows installers are also committed directly in this repository under
-[`windows/`](windows/): `Excalidraw_0.1.0_x64-setup.exe` (NSIS setup),
-`Excalidraw_0.1.0_x64_en-US.msi`, and `Excalidraw_0.1.0_x64-portable.zip`.
-The Linux AppImage stays on the Releases page because it is larger than
-GitHub's 100 MB git-file limit.
 
 ## Run the Linux build
 
