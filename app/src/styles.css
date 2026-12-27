@@ -1,0 +1,274 @@
+/* App shell + overlay styles. The Excalidraw editor itself is styled by its own
+   stylesheet (imported in ExcalidrawHost.tsx); nothing here overrides its UI. */
+
+:root {
+  color-scheme: light dark;
+  font-family:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --exd-bg: #ffffff;
+  --exd-surface: #ffffff;
+  --exd-surface-muted: #f4f4f7;
+  --exd-text: #1b1b1f;
+  --exd-text-muted: #5c5c66;
+  --exd-border: #d9d9e0;
+  --exd-accent: #6965db;
+  --exd-accent-hover: #5753c9;
+  --exd-accent-text: #ffffff;
+  --exd-danger: #c92a2a;
+  --exd-overlay: rgba(15, 15, 20, 0.45);
+  --exd-shadow: 0 18px 50px rgba(15, 15, 20, 0.25);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --exd-bg: #121212;
+    --exd-surface: #232329;
+    --exd-surface-muted: #2c2c34;
+    --exd-text: #ececf1;
+    --exd-text-muted: #a8a8b3;
+    --exd-border: #3d3d47;
+    --exd-accent: #8b87f0;
+    --exd-accent-hover: #a29ff5;
+    --exd-accent-text: #121212;
+    --exd-danger: #ff8787;
+    --exd-overlay: rgba(0, 0, 0, 0.6);
+    --exd-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  }
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  background: var(--exd-bg);
+  color: var(--exd-text);
+  overscroll-behavior: none;
+}
+
+/* The editor must occupy the whole window. */
+.excalidraw-host {
+  position: fixed;
+  inset: 0;
+}
+
+.excalidraw-host > .excalidraw,
+.excalidraw-host > div {
+  width: 100%;
+  height: 100%;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Dialogs (unsaved changes, recovery, recent files, about)                    */
+/* -------------------------------------------------------------------------- */
+
+.exd-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--exd-overlay);
+}
+
+.exd-dialog {
+  box-sizing: border-box;
+  width: min(480px, 100%);
+  max-height: min(640px, calc(100vh - 48px));
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--exd-border);
+  border-radius: 14px;
+  background: var(--exd-surface);
+  color: var(--exd-text);
+  box-shadow: var(--exd-shadow);
+}
+
+.exd-dialog:focus {
+  outline: none;
+}
+
+.exd-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.exd-dialog p {
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--exd-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.exd-dialog .exd-file {
+  color: var(--exd-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.exd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+
+.exd-btn {
+  padding: 11px 16px;
+  border: 1px solid var(--exd-border);
+  border-radius: 9px;
+  background: var(--exd-surface-muted);
+  color: var(--exd-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.exd-btn:hover:not(:disabled) {
+  border-color: var(--exd-accent);
+}
+
+.exd-btn:focus-visible {
+  outline: 2px solid var(--exd-accent);
+  outline-offset: 2px;
+}
+
+.exd-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.exd-btn--primary {
+  border-color: var(--exd-accent);
+  background: var(--exd-accent);
+  color: var(--exd-accent-text);
+}
+
+.exd-btn--primary:hover:not(:disabled) {
+  border-color: var(--exd-accent-hover);
+  background: var(--exd-accent-hover);
+}
+
+.exd-btn--danger {
+  color: var(--exd-danger);
+}
+
+.exd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exd-list-item {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--exd-surface-muted);
+  color: var(--exd-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.exd-list-item:hover {
+  border-color: var(--exd-accent);
+}
+
+.exd-list-item:focus-visible {
+  outline: 2px solid var(--exd-accent);
+  outline-offset: 1px;
+}
+
+.exd-list-name {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.exd-list-path {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--exd-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.exd-empty {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--exd-text-muted);
+}
+
+.exd-about-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--exd-text-muted);
+}
+
+.exd-about-list li + li {
+  margin-top: 6px;
+}
+
+.exd-about-list strong {
+  color: var(--exd-text);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Toast                                                                       */
+/* -------------------------------------------------------------------------- */
+
+.exd-toast {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  z-index: 10000;
+  box-sizing: border-box;
+  max-width: min(560px, calc(100vw - 48px));
+  padding: 12px 16px;
+  transform: translateX(-50%);
+  border: 1px solid #3d3d47;
+  border-radius: 10px;
+  background: #232329;
+  color: #f4f4f6;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.exd-toast--error {
+  border-color: #8f2d2d;
+  background: #5a1b1b;
+  color: #fff0f0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+  }
+}

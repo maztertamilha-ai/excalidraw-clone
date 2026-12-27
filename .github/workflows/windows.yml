@@ -1,0 +1,99 @@
+name: Windows build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installers:
+    name: Windows installers (MSI + NSIS + portable zip)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 12.15.0
+        uses: pnpm/action-setup@v4
+        with:
+          # Exact version that produced app/pnpm-lock.yaml (also pinned as
+          # "packageManager" in app/package.json). A single exact version avoids
+          # pnpm/action-setup's "multiple versions" error.
+          version: 12.15.0
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run frontend unit tests
+        run: pnpm test
+
+      # Binary icons are generated from the SVG source instead of being committed.
+      # `cargo test` and `pnpm tauri build` need src-tauri/icons/icon.ico (Windows)
+      # and the PNG icon set, which tauri::generate_context!() embeds at compile time.
+      - name: Generate app icons
+        run: pnpm tauri icon src-tauri/icons/icon.svg
+
+      # Runs on windows-latest so the #[cfg(windows)] branches (recent-file
+      # de-duplication, verbatim path prefix, scene-argument paths) are exercised.
+      - name: Run Rust unit tests
+        working-directory: app/src-tauri
+        run: cargo test
+
+      - name: Build installers
+        run: pnpm tauri build
+
+      - name: Build portable zip
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "../.cache/cargo-target/release/excalidraw-desktop.exe",
+            "../.cache/cargo-target/release/Excalidraw.exe",
+            "src-tauri/target/release/excalidraw-desktop.exe",
+            "src-tauri/target/release/Excalidraw.exe"
+          )
+          $exe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) {
+            throw "Release executable (excalidraw-desktop.exe) was not found."
+          }
+          $version = (Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          $stage = "../.cache/portable/Excalidraw"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $exe (Join-Path $stage "excalidraw-desktop.exe") -Force
+          $readme = @(
+            "Excalidraw Desktop $version (portable, Windows x64)",
+            "",
+            "Run excalidraw-desktop.exe to start Excalidraw. No installation is required.",
+            "Requires the Microsoft Edge WebView2 runtime (preinstalled on Windows 10/11).",
+            "Autosave recovery and recent files are stored in your Windows user profile.",
+            "Editor: Excalidraw (MIT License, Copyright (c) Excalidraw authors)."
+          )
+          Set-Content -Path (Join-Path $stage "README.txt") -Value $readme -Encoding UTF8
+          $zip = "../.cache/portable/Excalidraw_${version}_x64-portable.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
+          if (-not (Test-Path $zip)) { throw "Portable zip was not created." }
+
+      - name: Upload Windows artifacts (MSI, NSIS, portable zip)
+        uses: actions/upload-artifact@v4
+        with:
+          name: excalidraw-windows-installers
+          if-no-files-found: error
+          # The primary paths follow the Cargo target-dir configured in
+          # app/src-tauri/.cargo/config.toml; the app/src-tauri/target paths are a safety net.
+          path: |
+            .cache/cargo-target/release/bundle/msi/*.msi
+            .cache/cargo-target/release/bundle/nsis/*.exe
+            .cache/portable/*-portable.zip
+            app/src-tauri/target/release/bundle/msi/*.msi
+            app/src-tauri/target/release/bundle/nsis/*.exe

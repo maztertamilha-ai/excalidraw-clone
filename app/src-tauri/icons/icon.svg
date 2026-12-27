@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Excalidraw Desktop">
+  <!-- Source icon. Generate the binary icon set with: pnpm tauri icon src-tauri/icons/icon.svg -->
+  <rect width="1024" height="1024" rx="224" fill="#6965db"/>
+  <g transform="rotate(-45 512 512)">
+    <!-- eraser -->
+    <rect x="394" y="168" width="236" height="88" rx="36" fill="#ffffff"/>
+    <!-- shaft -->
+    <rect x="394" y="280" width="236" height="310" fill="#ffffff"/>
+    <!-- nib -->
+    <path d="M394 590 L512 806 L630 590 Z" fill="#ffffff"/>
+  </g>
+</svg>

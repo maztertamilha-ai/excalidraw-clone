@@ -1,0 +1,6 @@
+# Cargo resolves relative paths in this file against the parent of `.cargo`,
+# i.e. `app/src-tauri`. `../../.cache/cargo-target` therefore resolves to the
+# project-root `.cache/cargo-target`, next to the pnpm store (see app/.npmrc).
+# (Writing `../.cache/cargo-target` here would land in `app/.cache/` instead.)
+[build]
+target-dir = "../../.cache/cargo-target"

@@ -1,0 +1,23 @@
+# Private project memory / study evidence
+memory/
+craft/
+.openclaw/
+
+# Local build outputs and caches
+.cache/
+dist/
+app/node_modules/
+app/dist/
+app/public/fonts/
+app/src-tauri/gen/
+app/src-tauri/target/
+target/
+
+# Generated / temporary files
+tests/fixtures/roundtrip.excalidraw
+tests/e2e/artifacts/
+tests/verifier/live-ui*/
+tests/verifier/live-saveas.*
+*.log
+.DS_Store
+Thumbs.db
