@@ -159,12 +159,15 @@ Unsaved autosave/recent data locations (Tauri defaults, per-user):
   (merged automatically by the Tauri CLI; the base config uses `"all"`).
 - File association: `.excalidraw` (`application/x-excalidraw`).
 - No signing is configured. `../.github/workflows/windows.yml` is `workflow_dispatch` only
-  and runs on `windows-latest` with pnpm **12.15.0** (exact), Node 24,
-  `pnpm install --frozen-lockfile`, `pnpm test`, icon generation, `cargo test` in
-  `app/src-tauri`, `pnpm tauri build`, and then a PowerShell step that zips the release
-  `excalidraw-desktop.exe` with a short `README.txt` into
+  and runs on `windows-latest` with pnpm **12.15.0** (exact; read by
+  `pnpm/action-setup@v4` from `packageManager` in `app/package.json` via
+  `package_json_file`), Node 24, `pnpm install --frozen-lockfile`, `pnpm test`, icon
+  generation, `cargo test` in `app/src-tauri`, `pnpm tauri build`, and then a PowerShell step
+  that zips the release `excalidraw-desktop.exe` with a short `README.txt` into
   `.cache/portable/Excalidraw_<version>_x64-portable.zip`. The uploaded artifact contains the
-  `.msi`, the NSIS `.exe`, and the portable zip.
+  `.msi`, the NSIS `.exe`, and the portable zip. Because those primary outputs sit under the
+  hidden `.cache/` directory, the upload step sets `include-hidden-files: true`
+  (`upload-artifact@v4` skips hidden paths by default).
 - Cargo output goes to the project-root `.cache/cargo-target` (outside `app/`, inside the
   project folder); bundle uploads therefore read from `.cache/cargo-target/release/bundle/`.
 - The workflow assumes this `app/` folder sits at the repository root (so `.github/` and

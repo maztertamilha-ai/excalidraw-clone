@@ -18,13 +18,13 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up pnpm 12.15.0
+      - name: Set up pnpm (pinned in app/package.json)
         uses: pnpm/action-setup@v4
         with:
-          # Exact version that produced app/pnpm-lock.yaml (also pinned as
-          # "packageManager" in app/package.json). A single exact version avoids
-          # pnpm/action-setup's "multiple versions" error.
-          version: 12.15.0
+          # Reads the exact "packageManager" pin (pnpm@12.15.0) from
+          # app/package.json, relative to the repository root. Do not also pass
+          # `version:`: pnpm/action-setup rejects multiple version inputs.
+          package_json_file: app/package.json
 
       - name: Set up Node 24
         uses: actions/setup-node@v4
@@ -89,6 +89,10 @@ jobs:
         with:
           name: excalidraw-windows-installers
           if-no-files-found: error
+          # upload-artifact@v4 excludes hidden files/directories by default, and
+          # all primary outputs live under the hidden `.cache/` directory, so the
+          # hidden paths must be opted in or every glob matches nothing.
+          include-hidden-files: true
           # The primary paths follow the Cargo target-dir configured in
           # app/src-tauri/.cargo/config.toml; the app/src-tauri/target paths are a safety net.
           path: |
