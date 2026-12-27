@@ -13,8 +13,8 @@ verification.
 - Manual checks: Excalidraw UI renders; rectangle drawing and properties panel
   work; native File menu, unsaved-changes dialog, open-file via single-instance
   argument, undo-after-open, View → Zoom, and Save As checked in a real window.
-- Windows installers: workflow ready at `.github/workflows/windows.yml`; needs a
-  GitHub repo + Actions run (push requires Jesteen's approval).
+- Windows installers: workflow ready at `.github/workflows/windows.yml`; built by
+  GitHub Actions. Installation steps are in [`WINDOWS_INSTALL.md`](WINDOWS_INSTALL.md).
 - Project memory: [`memory/`](memory/) — local only, excluded from Git.
 
 ## Run the Linux build
