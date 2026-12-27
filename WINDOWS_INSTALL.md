@@ -11,8 +11,9 @@
 
 ## Installers
 
-The Windows build produces three files in the GitHub Actions run under the
-`excalidraw-windows-installers` artifact:
+The Windows build produces three files, published on the
+[Releases page](https://github.com/maztertamilha-ai/excalidraw-clone/releases/tag/v0.1.0)
+(and as the `excalidraw-windows-installers` artifact of the GitHub Actions run):
 
 - **`Excalidraw_<version>_x64_en-US.msi`** — Windows Installer package
 - **`Excalidraw_<version>_x64-setup.exe`** — NSIS interactive installer
@@ -24,7 +25,7 @@ downloaded the file from this project's own GitHub Actions run.
 
 ## Install with the MSI (recommended)
 
-1. Download the `.msi` file from the GitHub Actions run artifact.
+1. Download the `.msi` file from the Releases page.
 2. Double-click it and follow the installer prompts.
 3. Launch **Excalidraw** from the Start menu.
 4. Optionally, double-click any `.excalidraw` file to open it in the app.
